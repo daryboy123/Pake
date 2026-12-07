@@ -49,9 +49,11 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import plistlib, subprocess
+          import plistlib, subprocess, tempfile
           from pathlib import Path
-          apps = list(Path('src-tauri').rglob('bundle/macos/Bilibili.app'))
+          mount = Path(tempfile.mkdtemp(prefix='bilibili-verify-'))
+          subprocess.run(['hdiutil', 'attach', 'Bilibili.dmg', '-readonly', '-nobrowse', '-mountpoint', str(mount)], check=True)
+          apps = list(mount.glob('*.app'))
           assert apps, 'Built app missing'
           app = apps[0]
           with (app / 'Contents/Info.plist').open('rb') as f:
@@ -67,6 +69,7 @@ jobs:
           assert all(tuple(map(int, v.split('.'))) <= (10, 15, 0) for v in minimums), minimums
           print('Verified Intel x86_64, Info.plist macOS 10.15, Mach-O deployment target:', minimums)
           subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), 'Bilibili-macOS-10.15-Intel.zip'], check=True)
+          subprocess.run(['hdiutil', 'detach', str(mount)], check=True)
           PY
       - uses: actions/upload-artifact@v6
         with:
