@@ -1,0 +1,77 @@
+name: Bilibili for macOS Catalina
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-env
+        with:
+          mode: build
+      - name: Configure Catalina compatibility
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path('bin/builders/env.ts')
+          text = p.read_text()
+          old = "MACOSX_DEPLOYMENT_TARGET: '14.0'"
+          assert old in text, 'Upstream deployment setting changed; review compatibility patch'
+          p.write_text(text.replace(old, "MACOSX_DEPLOYMENT_TARGET: '10.15'"))
+          p = Path('bin/builders/BaseBuilder.ts')
+          text = p.read_text()
+          old = "features.push('macos-proxy');"
+          assert old in text, 'Upstream proxy setting changed; review compatibility patch'
+          p.write_text(text.replace(old, '// Catalina build: disable macOS 14 proxy APIs.'))
+          p = Path('src-tauri/tauri.macos.conf.json')
+          config = json.loads(p.read_text())
+          config['bundle']['macOS']['minimumSystemVersion'] = '10.15'
+          p.write_text(json.dumps(config, indent=2) + '\n')
+          PY
+      - name: Build Pake CLI
+        run: pnpm run cli:build
+      - name: Build Bilibili Intel application
+        run: node dist/cli.js https://www.bilibili.com/ --name Bilibili --width 1280 --height 800 --app-version 1.0.0 --targets intel --new-window
+      - name: Verify architecture and deployment target
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import plistlib, subprocess
+          from pathlib import Path
+          apps = list(Path('src-tauri').rglob('bundle/macos/Bilibili.app'))
+          assert apps, 'Built app missing'
+          app = apps[0]
+          with (app / 'Contents/Info.plist').open('rb') as f:
+              info = plistlib.load(f)
+          minimum = info.get('LSMinimumSystemVersion')
+          assert minimum == '10.15', f'Unexpected minimum macOS: {minimum}'
+          binary = app / 'Contents/MacOS' / info['CFBundleExecutable']
+          arch = subprocess.check_output(['lipo', '-archs', str(binary)], text=True).strip()
+          assert arch == 'x86_64', f'Unexpected architecture: {arch}'
+          commands = subprocess.check_output(['otool', '-l', str(binary)], text=True)
+          minimums = [line.split()[1] for line in commands.splitlines() if line.strip().startswith(('minos ', 'version '))]
+          assert minimums, 'No Mach-O deployment version found'
+          assert all(tuple(map(int, v.split('.'))) <= (10, 15, 0) for v in minimums), minimums
+          print('Verified Intel x86_64, Info.plist macOS 10.15, Mach-O deployment target:', minimums)
+          subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), 'Bilibili-macOS-10.15-Intel.zip'], check=True)
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Bilibili-macOS-10.15-Intel
+          path: |
+            *.dmg
+            Bilibili-macOS-10.15-Intel.zip
+          if-no-files-found: error
+          retention-days: 30
