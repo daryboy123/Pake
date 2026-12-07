@@ -38,7 +38,8 @@ jobs:
           p = Path('src-tauri/tauri.macos.conf.json')
           config = json.loads(p.read_text())
           config['bundle']['macOS']['minimumSystemVersion'] = '10.15'
-          p.write_text(json.dumps(config, indent=2) + '\n')
+          p.write_text(json.dumps(config, indent=2))
+          json.loads(p.read_text())
           PY
       - name: Build Pake CLI
         run: pnpm run cli:build
